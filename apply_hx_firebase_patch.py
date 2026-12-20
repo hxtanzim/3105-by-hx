@@ -1,23 +1,444 @@
+
 #!/usr/bin/env python3
+
 from pathlib import Path
-import base64
+import re
 
-app = Path("ThreeOneOSFive/App.swift")
-if not app.exists():
-    raise SystemExit("ERROR: ThreeOneOSFive/App.swift was not found. Run from the extracted 3105-main project root.")
+# -------------------------------------------------
+# HX CHEATS CONFIGURATION
+# -------------------------------------------------
 
-src = app.read_text(encoding="utf-8")
-if "HXFirebaseAuthGate" in src:
-    print("HX Firebase gate already appears to be installed; no changes made.")
+APP_FILE = Path("ThreeOneOSFive/App.swift")
+
+FIREBASE_API_KEY = "AIzaSyC3WnQPnYhNa8bNDFwnKj_54ovE93F32Hs"
+DATABASE_URL = "https://ern-all-default-rtdb.firebaseio.com"
+
+APP_EXPIRY = "2026-12-31T23:59:59+06:00"
+
+# -------------------------------------------------
+# FIREBASE AUTHENTICATION GATE
+# -------------------------------------------------
+
+SWIFT_CODE = r'''
+
+// MARK: - HX CHEATS Firebase Authentication
+
+import Foundation
+import SwiftUI
+import UIKit
+
+private struct HXFirebaseAuthGate: ViewModifier {
+
+    @State private var username = ""
+    @State private var password = ""
+    @State private var message = ""
+    @State private var busy = false
+    @State private var authenticated = false
+
+    private let apiKey = "''' + FIREBASE_API_KEY + r'''"
+    private let databaseURL = "''' + DATABASE_URL + r'''"
+    private let appExpiry = "''' + APP_EXPIRY + r'''"
+
+    func body(content: Content) -> some View {
+        ZStack {
+            content
+                .disabled(!authenticated)
+                .blur(radius: authenticated ? 0 : 3)
+
+            if !authenticated {
+                loginView
+                    .transition(.opacity)
+                    .zIndex(1000)
+            }
+        }
+        .task {
+            if !isAppValid() {
+                message = "HX CHEATS — APP EXPIRED"
+            }
+        }
+    }
+
+    private var loginView: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 18) {
+                Spacer()
+
+                Text("HX CHEATS")
+                    .font(.system(size: 34, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+
+                Text("MEMBER LOGIN")
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(4)
+                    .foregroundColor(.red)
+
+                VStack(spacing: 12) {
+                    TextField("Username or email", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                        .padding(15)
+                        .background(Color.white.opacity(0.1))
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    SecureField("Password", text: $password)
+                        .padding(15)
+                        .background(Color.white.opacity(0.1))
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .padding(.horizontal, 28)
+
+                Button(action: signIn) {
+                    HStack {
+                        if busy {
+                            ProgressView().tint(.white)
+                        }
+
+                        Text(busy ? "CHECKING..." : "LOGIN")
+                            .fontWeight(.bold)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(15)
+                    .background(Color.red)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .disabled(
+                    busy ||
+                    username.trimmingCharacters(in: .whitespaces).isEmpty ||
+                    password.isEmpty ||
+                    !isAppValid()
+                )
+                .padding(.horizontal, 28)
+
+                if !message.isEmpty {
+                    Text(message)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.orange)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                }
+
+                Text("AUTHORIZED USERS ONLY")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.gray)
+                    .tracking(2)
+
+                Spacer()
+            }
+            .padding(.vertical, 35)
+        }
+    }
+
+    private func isAppValid() -> Bool {
+        let formatter = ISO8601DateFormatter()
+
+        guard let expiry = formatter.date(from: appExpiry) else {
+            return false
+        }
+
+        return Date() <= expiry
+    }
+
+    private func signIn() {
+        guard isAppValid() else {
+            message = "HX CHEATS — APP EXPIRED"
+            return
+        }
+
+        guard !busy else { return }
+
+        busy = true
+        message = ""
+
+        let raw = username
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+
+        let email = raw.contains("@")
+            ? raw
+            : "\(raw)@hxcheats.app"
+
+        Task {
+            do {
+                let token = try await firebaseSignIn(
+                    email: email,
+                    password: password
+                )
+
+                try await validateAccount(
+                    uid: token.uid,
+                    idToken: token.idToken
+                )
+
+                await MainActor.run {
+                    authenticated = true
+                    busy = false
+                    password = ""
+                    message = ""
+                }
+
+            } catch {
+                await MainActor.run {
+                    busy = false
+                    message = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private struct FirebaseToken: Decodable {
+        let idToken: String
+        let localId: String
+    }
+
+    private func firebaseSignIn(
+        email: String,
+        password: String
+    ) async throws -> FirebaseToken {
+
+        let endpoint =
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=\(apiKey)"
+
+        guard let url = URL(string: endpoint) else {
+            throw HXError("Invalid Firebase authentication URL.")
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: [
+                "email": email,
+                "password": password,
+                "returnSecureToken": true
+            ]
+        )
+
+        let (data, response) = try await URLSession.shared.data(
+            for: request
+        )
+
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+
+            let errorText = firebaseError(data)
+            throw HXError(errorText)
+        }
+
+        return try JSONDecoder().decode(
+            FirebaseToken.self,
+            from: data
+        )
+    }
+
+    private func validateAccount(
+        uid: String,
+        idToken: String
+    ) async throws {
+
+        let path =
+            "\(databaseURL)/hx_cheats_accounts/\(uid).json"
+
+        guard var components = URLComponents(string: path) else {
+            throw HXError("Invalid account database URL.")
+        }
+
+        components.queryItems = [
+            URLQueryItem(name: "auth", value: idToken)
+        ]
+
+        guard let url = components.url else {
+            throw HXError("Invalid account URL.")
+        }
+
+        let (data, response) = try await URLSession.shared.data(
+            from: url
+        )
+
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            throw HXError("Could not verify your account.")
+        }
+
+        guard let record = try JSONSerialization.jsonObject(
+            with: data
+        ) as? [String: Any] else {
+            throw HXError(
+                "Account is not configured by the administrator."
+            )
+        }
+
+        guard let active = record["active"] as? Bool,
+              active else {
+            throw HXError(
+                "This account is suspended or not activated."
+            )
+        }
+
+        guard let expiryText = record["expiresAt"] as? String,
+              let expiry = ISO8601DateFormatter().date(
+                from: expiryText
+              ) else {
+            throw HXError("Account expiry date is invalid.")
+        }
+
+        guard Date() <= expiry else {
+            throw HXError("Your account has expired.")
+        }
+
+        let deviceID =
+            UIDevice.current.identifierForVendor?.uuidString
+            ?? "unknown-device"
+
+        if let boundID = record["deviceId"] as? String,
+           !boundID.isEmpty {
+
+            guard boundID == deviceID else {
+                throw HXError(
+                    "This account is already bound to another device."
+                )
+            }
+
+        } else {
+
+            var patchURL = URLComponents(
+                string: "\(databaseURL)/hx_cheats_accounts/\(uid).json"
+            )
+
+            patchURL?.queryItems = [
+                URLQueryItem(name: "auth", value: idToken)
+            ]
+
+            guard let finalURL = patchURL?.url else {
+                throw HXError("Invalid device binding URL.")
+            }
+
+            var request = URLRequest(url: finalURL)
+            request.httpMethod = "PATCH"
+            request.setValue(
+                "application/json",
+                forHTTPHeaderField: "Content-Type"
+            )
+
+            request.httpBody = try JSONSerialization.data(
+                withJSONObject: ["deviceId": deviceID]
+            )
+
+            let (_, patchResponse) =
+                try await URLSession.shared.data(for: request)
+
+            guard let patchHTTP =
+                    patchResponse as? HTTPURLResponse,
+                  (200..<300).contains(patchHTTP.statusCode) else {
+                throw HXError("Could not bind this account to the device.")
+            }
+        }
+    }
+
+    private func firebaseError(_ data: Data) -> String {
+        guard let object = try? JSONSerialization.jsonObject(
+            with: data
+        ) as? [String: Any],
+        let error = object["error"] as? [String: Any],
+        let code = error["message"] as? String else {
+            return "Login failed. Check your internet connection."
+        }
+
+        switch code {
+        case "EMAIL_NOT_FOUND",
+             "INVALID_PASSWORD",
+             "INVALID_LOGIN_CREDENTIALS":
+            return "Incorrect username/email or password."
+
+        case "USER_DISABLED":
+            return "This account has been disabled."
+
+        case "TOO_MANY_ATTEMPTS_TRY_LATER":
+            return "Too many attempts. Try again later."
+
+        default:
+            return code.replacingOccurrences(
+                of: "_",
+                with: " "
+            )
+        }
+    }
+
+    private struct HXError: LocalizedError {
+        let text: String
+
+        init(_ text: String) {
+            self.text = text
+        }
+
+        var errorDescription: String? {
+            text
+        }
+    }
+}
+
+'''
+
+# -------------------------------------------------
+# PATCH APP.SWIFT
+# -------------------------------------------------
+
+if not APP_FILE.exists():
+    raise SystemExit(
+        "ERROR: ThreeOneOSFive/App.swift was not found. "
+        "Run this script from the extracted project root."
+    )
+
+source = APP_FILE.read_text(encoding="utf-8")
+
+if "HXFirebaseAuthGate" in source:
+    print("HX Firebase gate already exists. No changes made.")
     raise SystemExit(0)
 
-hook = """            .onOpenURL { url in
-                patchDraftCoordinator.presentImport(url)
-            }"""
-if hook not in src:
-    raise SystemExit("ERROR: Expected App.swift insertion point was not found. No files changed.")
+pattern = (
+    r'(?m)^([ \t]*)\.onOpenURL\s*\{\s*url\s+in\s*\n'
+    r'[ \t]*patchDraftCoordinator\.presentImport\(url\)\s*\n'
+    r'[ \t]*\}'
+)
 
-src = src.replace(hook, hook + "\\n            .modifier(HXFirebaseAuthGate())", 1)
-swift = base64.b64decode("Ly8gTUFSSzogLSBIWCBDSEVBVFMgRmlyZWJhc2UgYWNjZXNzIGdhdGUKLy8gQWNjb3VudCByZWNvcmQ6IC9oeF9jaGVhdHNfYWNjb3VudHMvPEZpcmViYXNlIFVJRD4KLy8geyAiYWN0aXZlIjogdHJ1ZSwgImV4cGlyZXNBdCI6ICIyMDI2LTEyLTMxVDIzOjU5OjU5KzA2OjAwIiwgImRldmljZUlkIjogIm9wdGlvbmFsIiB9Cgpwcml2YXRlIHN0cnVjdCBIWEZpcmViYXNlQXV0aEdhdGU6IFZpZXdNb2RpZmllciB7CiAgICBAU3RhdGUgcHJpdmF0ZSB2YXIgdXNlcm5hbWUgPSAiIgogICAgQFN0YXRlIHByaXZhdGUgdmFyIHBhc3N3b3JkID0gIiIKICAgIEBTdGF0ZSBwcml2YXRlIHZhciBtZXNzYWdlID0gIiIKICAgIEBTdGF0ZSBwcml2YXRlIHZhciBidXN5ID0gZmFsc2UKICAgIEBTdGF0ZSBwcml2YXRlIHZhciBhdXRoZW50aWNhdGVkID0gZmFsc2UKCiAgICBwcml2YXRlIGxldCBhcGlLZXkgPSAiQUl6YVN5QzNXblFQblloTmE4Yk5ERnduS2pfNTRvdkU5M0YzMkhzIgogICAgcHJpdmF0ZSBsZXQgZGF0YWJhc2VVUkwgPSAiaHR0cHM6Ly9lcm4tYWxsLWRlZmF1bHQtcnRkYi5maXJlYmFzZWlvLmNvbSIKICAgIHByaXZhdGUgbGV0IGFwcEV4cGlyeSA9ICIyMDI2LTEyLTMxVDIzOjU5OjU5KzA2OjAwIgoKICAgIGZ1bmMgYm9keShjb250ZW50OiBDb250ZW50KSAtPiBzb21lIFZpZXcgewogICAgICAgIFpTdGFjayB7CiAgICAgICAgICAgIGNvbnRlbnQuZGlzYWJsZWQoIWF1dGhlbnRpY2F0ZWQpLmJsdXIocmFkaXVzOiBhdXRoZW50aWNhdGVkID8gMCA6IDMpCiAgICAgICAgICAgIGlmICFhdXRoZW50aWNhdGVkIHsgZ2F0ZVZpZXcudHJhbnNpdGlvbigub3BhY2l0eSkuekluZGV4KDEwMDApIH0KICAgICAgICB9CiAgICAgICAgLnRhc2sgewogICAgICAgICAgICBpZiAhaXNXaXRoaW5BcHBFeHBpcnkoKSB7IG1lc3NhZ2UgPSAiSFggQ0hFQVRTIOKAlCBBUFAgRVhQSVJFRCIgfQogICAgICAgIH0KICAgIH0KCiAgICBwcml2YXRlIHZhciBnYXRlVmlldzogc29tZSBWaWV3IHsKICAgICAgICBaU3RhY2sgewogICAgICAgICAgICBDb2xvci5ibGFjay5pZ25vcmVzU2FmZUFyZWEoKQogICAgICAgICAgICBWU3RhY2soc3BhY2luZzogMTgpIHsKICAgICAgICAgICAgICAgIFNwYWNlcigpCiAgICAgICAgICAgICAgICBUZXh0KCJIWCBDSEVBVFMiKQogICAgICAgICAgICAgICAgICAgIC5mb250KC5zeXN0ZW0oc2l6ZTogMzIsIHdlaWdodDogLmJsYWNrLCBkZXNpZ246IC5yb3VuZGVkKSkKICAgICAgICAgICAgICAgICAgICAuZm9yZWdyb3VuZENvbG9yKC53aGl0ZSkKICAgICAgICAgICAgICAgIFRleHQoIk1FTUJFUiBMT0dJTiIpCiAgICAgICAgICAgICAgICAgICAgLmZvbnQoLnN5c3RlbShzaXplOiAxMiwgd2VpZ2h0OiAuYm9sZCwgZGVzaWduOiAucm91bmRlZCkpCiAgICAgICAgICAgICAgICAgICAgLnRyYWNraW5nKDMpLmZvcmVncm91bmRDb2xvcigucmVkKQogICAgICAgICAgICAgICAgVlN0YWNrKHNwYWNpbmc6IDEyKSB7CiAgICAgICAgICAgICAgICAgICAgVGV4dEZpZWxkKCJVc2VybmFtZSBvciBlbWFpbCIsIHRleHQ6ICR1c2VybmFtZSkKICAgICAgICAgICAgICAgICAgICAgICAgLnRleHRJbnB1dEF1dG9jYXBpdGFsaXphdGlvbigubmV2ZXIpLmF1dG9jb3JyZWN0aW9uRGlzYWJsZWQoKQogICAgICAgICAgICAgICAgICAgICAgICAua2V5Ym9hcmRUeXBlKC5lbWFpbEFkZHJlc3MpLnRleHRDb250ZW50VHlwZSgudXNlcm5hbWUpCiAgICAgICAgICAgICAgICAgICAgICAgIC5wYWRkaW5nKDE1KS5iYWNrZ3JvdW5kKENvbG9yLndoaXRlLm9wYWNpdHkoMC4wOSkpCiAgICAgICAgICAgICAgICAgICAgICAgIC5jbGlwU2hhcGUoUm91bmRlZFJlY3RhbmdsZShjb3JuZXJSYWRpdXM6IDEyKSkuZm9yZWdyb3VuZENvbG9yKC53aGl0ZSkKICAgICAgICAgICAgICAgICAgICBTZWN1cmVGaWVsZCgiUGFzc3dvcmQiLCB0ZXh0OiAkcGFzc3dvcmQpCiAgICAgICAgICAgICAgICAgICAgICAgIC50ZXh0Q29udGVudFR5cGUoLnBhc3N3b3JkKS5wYWRkaW5nKDE1KQogICAgICAgICAgICAgICAgICAgICAgICAuYmFja2dyb3VuZChDb2xvci53aGl0ZS5vcGFjaXR5KDAuMDkpKQogICAgICAgICAgICAgICAgICAgICAgICAuY2xpcFNoYXBlKFJvdW5kZWRSZWN0YW5nbGUoY29ybmVyUmFkaXVzOiAxMikpLmZvcmVncm91bmRDb2xvcigud2hpdGUpCiAgICAgICAgICAgICAgICB9LnBhZGRpbmcoLmhvcml6b250YWwsIDI4KQogICAgICAgICAgICAgICAgQnV0dG9uKGFjdGlvbjogc2lnbkluKSB7CiAgICAgICAgICAgICAgICAgICAgSFN0YWNrIHsKICAgICAgICAgICAgICAgICAgICAgICAgaWYgYnVzeSB7IFByb2dyZXNzVmlldygpLnRpbnQoLndoaXRlKSB9CiAgICAgICAgICAgICAgICAgICAgICAgIFRleHQoYnVzeSA/ICJDSEVDS0lORy4uLiIgOiAiTE9HSU4iKS5mb250V2VpZ2h0KC5ib2xkKQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAuZnJhbWUobWF4V2lkdGg6IC5pbmZpbml0eSkucGFkZGluZygxNSkKICAgICAgICAgICAgICAgICAgICAuYmFja2dyb3VuZChDb2xvci5yZWQpLmZvcmVncm91bmRDb2xvcigud2hpdGUpCiAgICAgICAgICAgICAgICAgICAgLmNsaXBTaGFwZShSb3VuZGVkUmVjdGFuZ2xlKGNvcm5lclJhZGl1czogMTIpKQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgLmRpc2FibGVkKGJ1c3kgfHwgdXNlcm5hbWUudHJpbW1pbmdDaGFyYWN0ZXJzKGluOiAud2hpdGVzcGFjZXMpLmlzRW1wdHkgfHwKICAgICAgICAgICAgICAgICAgICAgICAgICBwYXNzd29yZC5pc0VtcHR5IHx8ICFpc1dpdGhpbkFwcEV4cGlyeSgpKQogICAgICAgICAgICAgICAgLnBhZGRpbmcoLmhvcml6b250YWwsIDI4KQogICAgICAgICAgICAgICAgaWYgIW1lc3NhZ2UuaXNFbXB0eSB7CiAgICAgICAgICAgICAgICAgICAgVGV4dChtZXNzYWdlKS5mb250KC5zeXN0ZW0oc2l6ZTogMTMsIHdlaWdodDogLm1lZGl1bSkpCiAgICAgICAgICAgICAgICAgICAgICAgIC5mb3JlZ3JvdW5kQ29sb3IobWVzc2FnZS5jb250YWlucygiRVhQSVJFRCIpID8gLnJlZCA6IC5vcmFuZ2UpCiAgICAgICAgICAgICAgICAgICAgICAgIC5tdWx0aWxpbmVUZXh0QWxpZ25tZW50KC5jZW50ZXIpLnBhZGRpbmcoLmhvcml6b250YWwsIDI4KQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgVGV4dCgiQXV0aG9yaXplZCB1c2VycyBvbmx5IikuZm9udCguc3lzdGVtKHNpemU6IDExKSkuZm9yZWdyb3VuZENvbG9yKC5ncmF5KQogICAgICAgICAgICAgICAgU3BhY2VyKCkKICAgICAgICAgICAgfS5wYWRkaW5nKC52ZXJ0aWNhbCwgMzYpCiAgICAgICAgfQogICAgfQoKICAgIHByaXZhdGUgZnVuYyBpc1dpdGhpbkFwcEV4cGlyeSgpIC0+IEJvb2wgewogICAgICAgIGxldCBmb3JtYXR0ZXIgPSBJU084NjAxRGF0ZUZvcm1hdHRlcigpCiAgICAgICAgZ3VhcmQgbGV0IGV4cGlyeSA9IGZvcm1hdHRlci5kYXRlKGZyb206IGFwcEV4cGlyeSkgZWxzZSB7IHJldHVybiBmYWxzZSB9CiAgICAgICAgcmV0dXJuIERhdGUoKSA8PSBleHBpcnkKICAgIH0KCiAgICBwcml2YXRlIGZ1bmMgc2lnbkluKCkgewogICAgICAgIGd1YXJkIGlzV2l0aGluQXBwRXhwaXJ5KCkgZWxzZSB7IG1lc3NhZ2UgPSAiSFggQ0hFQVRTIOKAlCBBUFAgRVhQSVJFRCI7IHJldHVybiB9CiAgICAgICAgZ3VhcmQgIWJ1c3kgZWxzZSB7IHJldHVybiB9CiAgICAgICAgYnVzeSA9IHRydWUKICAgICAgICBtZXNzYWdlID0gIiIKICAgICAgICBsZXQgcmF3ID0gdXNlcm5hbWUudHJpbW1pbmdDaGFyYWN0ZXJzKGluOiAud2hpdGVzcGFjZXNBbmROZXdsaW5lcykubG93ZXJjYXNlZCgpCiAgICAgICAgbGV0IGVtYWlsID0gcmF3LmNvbnRhaW5zKCJAIikgPyByYXcgOiAiXChyYXcpQGh4Y2hlYXRzLmFwcCIKICAgICAgICBUYXNrIHsKICAgICAgICAgICAgZG8gewogICAgICAgICAgICAgICAgbGV0IHRva2VuID0gdHJ5IGF3YWl0IGZpcmViYXNlU2lnbkluKGVtYWlsOiBlbWFpbCwgcGFzc3dvcmQ6IHBhc3N3b3JkKQogICAgICAgICAgICAgICAgdHJ5IGF3YWl0IHZhbGlkYXRlQWNjb3VudCh1aWQ6IHRva2VuLnVpZCwgaWRUb2tlbjogdG9rZW4uaWRUb2tlbikKICAgICAgICAgICAgICAgIGF3YWl0IE1haW5BY3Rvci5ydW4gewogICAgICAgICAgICAgICAgICAgIGF1dGhlbnRpY2F0ZWQgPSB0cnVlCiAgICAgICAgICAgICAgICAgICAgYnVzeSA9IGZhbHNlCiAgICAgICAgICAgICAgICAgICAgcGFzc3dvcmQgPSAiIgogICAgICAgICAgICAgICAgICAgIG1lc3NhZ2UgPSAiIgogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9IGNhdGNoIHsKICAgICAgICAgICAgICAgIGF3YWl0IE1haW5BY3Rvci5ydW4gewogICAgICAgICAgICAgICAgICAgIGJ1c3kgPSBmYWxzZQogICAgICAgICAgICAgICAgICAgIG1lc3NhZ2UgPSBlcnJvci5sb2NhbGl6ZWREZXNjcmlwdGlvbgogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9CiAgICAgICAgfQogICAgfQoKICAgIHByaXZhdGUgc3RydWN0IEF1dGhSZXN1bHQ6IERlY29kYWJsZSB7CiAgICAgICAgbGV0IGlkVG9rZW46IFN0cmluZwogICAgICAgIGxldCBsb2NhbElkOiBTdHJpbmcKICAgIH0KICAgIHByaXZhdGUgc3RydWN0IFRva2VuIHsKICAgICAgICBsZXQgaWRUb2tlbjogU3RyaW5nCiAgICAgICAgbGV0IHVpZDogU3RyaW5nCiAgICB9CgogICAgcHJpdmF0ZSBmdW5jIGZpcmViYXNlU2lnbkluKGVtYWlsOiBTdHJpbmcsIHBhc3N3b3JkOiBTdHJpbmcpIGFzeW5jIHRocm93cyAtPiBUb2tlbiB7CiAgICAgICAgbGV0IGVuZHBvaW50ID0gImh0dHBzOi8vaWRlbnRpdHl0b29sa2l0Lmdvb2dsZWFwaXMuY29tL3YxL2FjY291bnRzOnNpZ25JbldpdGhQYXNzd29yZD9rZXk9XChhcGlLZXkpIgogICAgICAgIGd1YXJkIGxldCB1cmwgPSBVUkwoc3RyaW5nOiBlbmRwb2ludCkgZWxzZSB7IHRocm93IEhYQXV0aEVycm9yKCJJbnZhbGlkIGF1dGhlbnRpY2F0aW9uIFVSTC4iKSB9CiAgICAgICAgdmFyIHJlcXVlc3QgPSBVUkxSZXF1ZXN0KHVybDogdXJsKQogICAgICAgIHJlcXVlc3QuaHR0cE1ldGhvZCA9ICJQT1NUIgogICAgICAgIHJlcXVlc3Quc2V0VmFsdWUoImFwcGxpY2F0aW9uL2pzb24iLCBmb3JIVFRQSGVhZGVyRmllbGQ6ICJDb250ZW50LVR5cGUiKQogICAgICAgIHJlcXVlc3QuaHR0cEJvZHkgPSB0cnkgSlNPTlNlcmlhbGl6YXRpb24uZGF0YSh3aXRoSlNPTk9iamVjdDogWwogICAgICAgICAgICAiZW1haWwiOiBlbWFpbCwgInBhc3N3b3JkIjogcGFzc3dvcmQsICJyZXR1cm5TZWN1cmVUb2tlbiI6IHRydWUKICAgICAgICBdKQogICAgICAgIGxldCAoZGF0YSwgcmVzcG9uc2UpID0gdHJ5IGF3YWl0IFVSTFNlc3Npb24uc2hhcmVkLmRhdGEoZm9yOiByZXF1ZXN0KQogICAgICAgIGd1YXJkIGxldCBodHRwID0gcmVzcG9uc2UgYXM/IEhUVFBVUkxSZXNwb25zZSwgKDIwMC4uPDMwMCkuY29udGFpbnMoaHR0cC5zdGF0dXNDb2RlKSBlbHNlIHsKICAgICAgICAgICAgdGhyb3cgSFhBdXRoRXJyb3IoZmlyZWJhc2VNZXNzYWdlKGZyb206IGRhdGEpID8/ICJMb2dpbiBmYWlsZWQuIENoZWNrIHlvdXIgdXNlcm5hbWUgYW5kIHBhc3N3b3JkLiIpCiAgICAgICAgfQogICAgICAgIGxldCByZXN1bHQgPSB0cnkgSlNPTkRlY29kZXIoKS5kZWNvZGUoQXV0aFJlc3VsdC5zZWxmLCBmcm9tOiBkYXRhKQogICAgICAgIHJldHVybiBUb2tlbihpZFRva2VuOiByZXN1bHQuaWRUb2tlbiwgdWlkOiByZXN1bHQubG9jYWxJZCkKICAgIH0KCiAgICBwcml2YXRlIGZ1bmMgdmFsaWRhdGVBY2NvdW50KHVpZDogU3RyaW5nLCBpZFRva2VuOiBTdHJpbmcpIGFzeW5jIHRocm93cyB7CiAgICAgICAgbGV0IGVuZHBvaW50ID0gIlwoZGF0YWJhc2VVUkwpL2h4X2NoZWF0c19hY2NvdW50cy9cKHVpZCkuanNvbj9hdXRoPVwoaWRUb2tlbikiCiAgICAgICAgZ3VhcmQgbGV0IHVybCA9IFVSTChzdHJpbmc6IGVuZHBvaW50KSBlbHNlIHsgdGhyb3cgSFhBdXRoRXJyb3IoIkludmFsaWQgYWNjb3VudCBVUkwuIikgfQogICAgICAgIGxldCAoZGF0YSwgcmVzcG9uc2UpID0gdHJ5IGF3YWl0IFVSTFNlc3Npb24uc2hhcmVkLmRhdGEoZnJvbTogdXJsKQogICAgICAgIGd1YXJkIGxldCBodHRwID0gcmVzcG9uc2UgYXM/IEhUVFBVUkxSZXNwb25zZSwgKDIwMC4uPDMwMCkuY29udGFpbnMoaHR0cC5zdGF0dXNDb2RlKSBlbHNlIHsKICAgICAgICAgICAgdGhyb3cgSFhBdXRoRXJyb3IoIkNvdWxkIG5vdCB2ZXJpZnkgdGhpcyBhY2NvdW50LiIpCiAgICAgICAgfQogICAgICAgIGd1YXJkIGxldCByZWNvcmQgPSB0cnkgSlNPTlNlcmlhbGl6YXRpb24uanNvbk9iamVjdCh3aXRoOiBkYXRhKSBhcz8gW1N0cmluZzogQW55XSBlbHNlIHsKICAgICAgICAgICAgdGhyb3cgSFhBdXRoRXJyb3IoIkFjY291bnQgaXMgbm90IGFjdGl2YXRlZCBieSB0aGUgYWRtaW5pc3RyYXRvci4iKQogICAgICAgIH0KICAgICAgICBndWFyZCAocmVjb3JkWyJhY3RpdmUiXSBhcz8gQm9vbCkgPT0gdHJ1ZSBlbHNlIHsKICAgICAgICAgICAgdGhyb3cgSFhBdXRoRXJyb3IoIlRoaXMgYWNjb3VudCBpcyBzdXNwZW5kZWQgb3Igbm90IGFjdGl2YXRlZC4iKQogICAgICAgIH0KICAgICAgICBndWFyZCBsZXQgZXhwaXJ5VGV4dCA9IHJlY29yZFsiZXhwaXJlc0F0Il0gYXM/IFN0cmluZywKICAgICAgICAgICAgICBsZXQgZXhwaXJ5ID0gSVNPODYwMURhdGVGb3JtYXR0ZXIoKS5kYXRlKGZyb206IGV4cGlyeVRleHQpLAogICAgICAgICAgICAgIERhdGUoKSA8PSBleHBpcnkgZWxzZSB7CiAgICAgICAgICAgIHRocm93IEhYQXV0aEVycm9yKCJZb3VyIGFjY291bnQgaGFzIGV4cGlyZWQuIikKICAgICAgICB9CgogICAgICAgIGxldCBkZXZpY2VJRCA9IFVJRGV2aWNlLmN1cnJlbnQuaWRlbnRpZmllckZvclZlbmRvcj8udXVpZFN0cmluZyA/PyAidW5rbm93bi1kZXZpY2UiCiAgICAgICAgaWYgbGV0IGJvdW5kSUQgPSByZWNvcmRbImRldmljZUlkIl0gYXM/IFN0cmluZywgIWJvdW5kSUQuaXNFbXB0eSB7CiAgICAgICAgICAgIGd1YXJkIGJvdW5kSUQgPT0gZGV2aWNlSUQgZWxzZSB7CiAgICAgICAgICAgICAgICB0aHJvdyBIWEF1dGhFcnJvcigiVGhpcyBhY2NvdW50IGlzIGFscmVhZHkgYm91bmQgdG8gYW5vdGhlciBkZXZpY2UuIikKICAgICAgICAgICAgfQogICAgICAgIH0gZWxzZSB7CiAgICAgICAgICAgIHZhciBwYXRjaCA9IFVSTFJlcXVlc3QodXJsOiB1cmwpCiAgICAgICAgICAgIHBhdGNoLmh0dHBNZXRob2QgPSAiUEFUQ0giCiAgICAgICAgICAgIHBhdGNoLnNldFZhbHVlKCJhcHBsaWNhdGlvbi9qc29uIiwgZm9ySFRUUEhlYWRlckZpZWxkOiAiQ29udGVudC1UeXBlIikKICAgICAgICAgICAgcGF0Y2guaHR0cEJvZHkgPSB0cnkgSlNPTlNlcmlhbGl6YXRpb24uZGF0YSh3aXRoSlNPTk9iamVjdDogWyJkZXZpY2VJZCI6IGRldmljZUlEXSkKICAgICAgICAgICAgbGV0IChfLCBwYXRjaFJlc3BvbnNlKSA9IHRyeSBhd2FpdCBVUkxTZXNzaW9uLnNoYXJlZC5kYXRhKGZvcjogcGF0Y2gpCiAgICAgICAgICAgIGd1YXJkIGxldCBwYXRjaEhUVFAgPSBwYXRjaFJlc3BvbnNlIGFzPyBIVFRQVVJMUmVzcG9uc2UsCiAgICAgICAgICAgICAgICAgICgyMDAuLjwzMDApLmNvbnRhaW5zKHBhdGNoSFRUUC5zdGF0dXNDb2RlKSBlbHNlIHsKICAgICAgICAgICAgICAgIHRocm93IEhYQXV0aEVycm9yKCJDb3VsZCBub3QgYmluZCB0aGlzIGFjY291bnQgdG8gdGhlIGRldmljZS4iKQogICAgICAgICAgICB9CiAgICAgICAgfQogICAgfQoKICAgIHByaXZhdGUgZnVuYyBmaXJlYmFzZU1lc3NhZ2UoZnJvbSBkYXRhOiBEYXRhKSAtPiBTdHJpbmc/IHsKICAgICAgICBndWFyZCBsZXQgb2JqZWN0ID0gdHJ5PyBKU09OU2VyaWFsaXphdGlvbi5qc29uT2JqZWN0KHdpdGg6IGRhdGEpIGFzPyBbU3RyaW5nOiBBbnldLAogICAgICAgICAgICAgIGxldCBlcnJvciA9IG9iamVjdFsiZXJyb3IiXSBhcz8gW1N0cmluZzogQW55XSwKICAgICAgICAgICAgICBsZXQgY29kZSA9IGVycm9yWyJtZXNzYWdlIl0gYXM/IFN0cmluZyBlbHNlIHsgcmV0dXJuIG5pbCB9CiAgICAgICAgc3dpdGNoIGNvZGUgewogICAgICAgIGNhc2UgIkVNQUlMX05PVF9GT1VORCIsICJJTlZBTElEX1BBU1NXT1JEIiwgIklOVkFMSURfTE9HSU5fQ1JFREVOVElBTFMiOgogICAgICAgICAgICByZXR1cm4gIkluY29ycmVjdCB1c2VybmFtZS9lbWFpbCBvciBwYXNzd29yZC4iCiAgICAgICAgY2FzZSAiVVNFUl9ESVNBQkxFRCI6IHJldHVybiAiVGhpcyBhY2NvdW50IGhhcyBiZWVuIGRpc2FibGVkLiIKICAgICAgICBjYXNlICJUT09fTUFOWV9BVFRFTVBUU19UUllfTEFURVIiOiByZXR1cm4gIlRvbyBtYW55IGF0dGVtcHRzLiBUcnkgYWdhaW4gbGF0ZXIuIgogICAgICAgIGRlZmF1bHQ6IHJldHVybiBjb2RlLnJlcGxhY2luZ09jY3VycmVuY2VzKG9mOiAiXyIsIHdpdGg6ICIgIikKICAgICAgICB9CiAgICB9CgogICAgcHJpdmF0ZSBzdHJ1Y3QgSFhBdXRoRXJyb3I6IExvY2FsaXplZEVycm9yIHsKICAgICAgICBsZXQgdGV4dDogU3RyaW5nCiAgICAgICAgaW5pdChfIHRleHQ6IFN0cmluZykgeyBzZWxmLnRleHQgPSB0ZXh0IH0KICAgICAgICB2YXIgZXJyb3JEZXNjcmlwdGlvbjogU3RyaW5nPyB7IHRleHQgfQogICAgfQp9").decode("utf-8")
-app.write_text(src + "\\n\\n" + swift + "\\n", encoding="utf-8")
-print("Patched:", app)
+match = re.search(pattern, source)
+
+if not match:
+    raise SystemExit(
+        "ERROR: Could not locate the URL handler in App.swift. "
+        "No files changed."
+    )
+
+indent = match.group(1)
+
+replacement = (
+    match.group(0)
+    + "\n"
+    + indent
+    + ".modifier(HXFirebaseAuthGate())"
+)
+
+patched_source = re.sub(
+    pattern,
+    lambda _: replacement,
+    source,
+    count=1
+)
+
+APP_FILE.write_text(
+    patched_source + "\n" + SWIFT_CODE,
+    encoding="utf-8"
+)
+
+print("SUCCESS: HX CHEATS Firebase authentication added.")
+print("Patched:", APP_FILE)
+
