@@ -17,6 +17,7 @@ workflows:
           unzip -q "$CM_BUILD_DIR/3105-main.zip" -d "$CM_BUILD_DIR"
 
           cd "$CM_BUILD_DIR/3105-main"
+          python3 "$CM_BUILD_DIR/apply_hx_firebase_patch.py"
 
           echo "Building iOS application..."
           xcodebuild \
