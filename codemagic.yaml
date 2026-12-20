@@ -9,7 +9,8 @@ workflows:
       - name: Build iOS app without Apple signing credentials
         script: |
           set -euo pipefail
-          cd "$CM_BUILD_DIR/3105-main"
+          unzip -q "$CM_BUILD_DIR/3105-main.zip" -d "$CM_BUILD_DIR"
+cd "$CM_BUILD_DIR/3105-main"
           xcodebuild \
             -project ThreeOneOSFive.xcodeproj \
             -scheme 3105 \
