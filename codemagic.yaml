@@ -20,6 +20,7 @@ workflows:
           python3 "$CM_BUILD_DIR/apply_hx_firebase_patch.py"
 
           echo "Building iOS application..."
+          set +e
           xcodebuild \
             -project ThreeOneOSFive.xcodeproj \
             -scheme 3105 \
@@ -28,11 +29,16 @@ workflows:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
- build 2>&1 | tee "$CM_BUILD_DIR/xcodebuild.log" | grep -E -C 4 'error:|warning:|BUILD FAILED|BUILD SUCCEEDED' || true
+            build 2>&1 | tee "$CM_BUILD_DIR/xcodebuild.log"
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
 
-if grep -q "BUILD FAILED" "$CM_BUILD_DIR/xcodebuild.log"; then
-  exit 1
-fi
+          echo "========== SWIFT ERRORS =========="
+          grep -n -B 3 -A 5 'error:' "$CM_BUILD_DIR/xcodebuild.log" || true
+
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            exit "$BUILD_STATUS"
+          fi
 
       - name: Package unsigned IPA
         script: |
@@ -46,18 +52,16 @@ fi
           fi
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
-
           cp -R "$APP" "$CM_BUILD_DIR/ipa/Payload/3105.app"
 
           cd "$CM_BUILD_DIR/ipa"
-
-          /usr/bin/zip -qry \
-            "$CM_BUILD_DIR/HX_CHEATS-unsigned.ipa" Payload
+          /usr/bin/zip -qry "$CM_BUILD_DIR/HX_CHEATS-unsigned.ipa" Payload
 
           echo "IPA packaging completed!"
 
     artifacts:
       - HX_CHEATS-unsigned.ipa
       - xcodebuild.log
+
 
 
