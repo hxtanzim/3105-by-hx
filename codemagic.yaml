@@ -28,7 +28,11 @@ workflows:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build | tee "$CM_BUILD_DIR/xcodebuild.log"
+ build 2>&1 | tee "$CM_BUILD_DIR/xcodebuild.log" | grep -E -C 4 'error:|warning:|BUILD FAILED|BUILD SUCCEEDED' || true
+
+if grep -q "BUILD FAILED" "$CM_BUILD_DIR/xcodebuild.log"; then
+  exit 1
+fi
 
       - name: Package unsigned IPA
         script: |
