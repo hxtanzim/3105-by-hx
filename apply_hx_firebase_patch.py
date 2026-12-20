@@ -1,34 +1,24 @@
 
-
 #!/usr/bin/env python3
 
 from pathlib import Path
 import re
 
-# -------------------------------------------------
-# HX CHEATS CONFIGURATION
-# -------------------------------------------------
-
 APP_FILE = Path("ThreeOneOSFive/App.swift")
 
 FIREBASE_API_KEY = "AIzaSyC3WnQPnYhNa8bNDFwnKj_54ovE93F32Hs"
 DATABASE_URL = "https://ern-all-default-rtdb.firebaseio.com"
-
 APP_EXPIRY = "2026-12-31T23:59:59+06:00"
-
-# -------------------------------------------------
-# FIREBASE AUTHENTICATION GATE
-# -------------------------------------------------
 
 SWIFT_CODE = r'''
 
-// MARK: - HX CHEATS Firebase Authentication
+// MARK: - HX CHEATS Firebase Authentication V2
 
 import Foundation
 import SwiftUI
 import UIKit
 
-private struct HXFirebaseAuthGate: ViewModifier {
+private struct HXFirebaseAuthGateV2: ViewModifier {
 
     @State private var username = ""
     @State private var password = ""
@@ -192,9 +182,6 @@ private struct HXFirebaseAuthGate: ViewModifier {
         }
     }
 
-    // Firebase sign-in response:
-    // localId is Firebase's actual user UID.
-
     private struct FirebaseToken: Decodable {
         let idToken: String
         let localId: String
@@ -237,9 +224,7 @@ private struct HXFirebaseAuthGate: ViewModifier {
 
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
-
-            let errorText = firebaseError(data)
-            throw HXError(errorText)
+            throw HXError(firebaseError(data))
         }
 
         return try JSONDecoder().decode(
@@ -396,10 +381,6 @@ private struct HXFirebaseAuthGate: ViewModifier {
 
 '''
 
-# -------------------------------------------------
-# PATCH APP.SWIFT
-# -------------------------------------------------
-
 if not APP_FILE.exists():
     raise SystemExit(
         "ERROR: ThreeOneOSFive/App.swift was not found. "
@@ -408,8 +389,8 @@ if not APP_FILE.exists():
 
 source = APP_FILE.read_text(encoding="utf-8")
 
-if "HXFirebaseAuthGate" in source:
-    print("HX Firebase gate already exists. No changes made.")
+if "HXFirebaseAuthGateV2" in source:
+    print("HX Firebase gate V2 already exists. No changes made.")
     raise SystemExit(0)
 
 pattern = (
@@ -432,7 +413,7 @@ replacement = (
     match.group(0)
     + "\n"
     + indent
-    + ".modifier(HXFirebaseAuthGate())"
+    + ".modifier(HXFirebaseAuthGateV2())"
 )
 
 patched_source = re.sub(
@@ -447,6 +428,5 @@ APP_FILE.write_text(
     encoding="utf-8"
 )
 
-print("SUCCESS: HX CHEATS Firebase authentication added.")
+print("SUCCESS: HX CHEATS Firebase authentication V2 added.")
 print("Patched:", APP_FILE)
-
