@@ -1,4 +1,5 @@
 
+
 #!/usr/bin/env python3
 
 from pathlib import Path
@@ -191,9 +192,16 @@ private struct HXFirebaseAuthGate: ViewModifier {
         }
     }
 
+    // Firebase sign-in response:
+    // localId is Firebase's actual user UID.
+
     private struct FirebaseToken: Decodable {
         let idToken: String
         let localId: String
+
+        var uid: String {
+            localId
+        }
     }
 
     private func firebaseSignIn(
