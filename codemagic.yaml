@@ -1,16 +1,24 @@
+
 workflows:
   hx-cheats-unsigned-ios:
     name: HX CHEATS - unsigned iOS build
     instance_type: mac_mini_m2
     max_build_duration: 120
+
     environment:
       xcode: latest
+
     scripts:
-      - name: Build iOS app without Apple signing credentials
+      - name: Extract source and build iOS app
         script: |
           set -euo pipefail
+
+          echo "Extracting source..."
           unzip -q "$CM_BUILD_DIR/3105-main.zip" -d "$CM_BUILD_DIR"
-cd "$CM_BUILD_DIR/3105-main"
+
+          cd "$CM_BUILD_DIR/3105-main"
+
+          echo "Building iOS application..."
           xcodebuild \
             -project ThreeOneOSFive.xcodeproj \
             -scheme 3105 \
@@ -20,15 +28,31 @@ cd "$CM_BUILD_DIR/3105-main"
             -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build | tee "$CM_BUILD_DIR/xcodebuild.log"
-      - name: Package unsigned IPA for ESign re-signing
+
+      - name: Package unsigned IPA
         script: |
           set -euo pipefail
+
           APP="$CM_BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/3105.app"
-          test -d "$APP"
+
+          if [ ! -d "$APP" ]; then
+            echo "ERROR: Built application not found!"
+            exit 1
+          fi
+
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
+
           cp -R "$APP" "$CM_BUILD_DIR/ipa/Payload/3105.app"
+
           cd "$CM_BUILD_DIR/ipa"
-          /usr/bin/zip -qry "$CM_BUILD_DIR/HX_CHEATS-unsigned.ipa" Payload
+
+          /usr/bin/zip -qry \
+            "$CM_BUILD_DIR/HX_CHEATS-unsigned.ipa" Payload
+
+          echo "IPA packaging completed!"
+
     artifacts:
       - HX_CHEATS-unsigned.ipa
       - xcodebuild.log
+
+
