@@ -1,0 +1,33 @@
+workflows:
+  hx-cheats-unsigned-ios:
+    name: HX CHEATS - unsigned iOS build
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+    scripts:
+      - name: Build iOS app without Apple signing credentials
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/3105-main"
+          xcodebuild \
+            -project ThreeOneOSFive.xcodeproj \
+            -scheme 3105 \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tee "$CM_BUILD_DIR/xcodebuild.log"
+      - name: Package unsigned IPA for ESign re-signing
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/3105.app"
+          test -d "$APP"
+          mkdir -p "$CM_BUILD_DIR/ipa/Payload"
+          cp -R "$APP" "$CM_BUILD_DIR/ipa/Payload/3105.app"
+          cd "$CM_BUILD_DIR/ipa"
+          /usr/bin/zip -qry "$CM_BUILD_DIR/HX_CHEATS-unsigned.ipa" Payload
+    artifacts:
+      - HX_CHEATS-unsigned.ipa
+      - xcodebuild.log
