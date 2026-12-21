@@ -17,6 +17,20 @@ workflows:
           unzip -q "$CM_BUILD_DIR/3105-main.zip" -d "$CM_BUILD_DIR"
 
           cd "$CM_BUILD_DIR/3105-main"
+
+          echo "Scanning source for the displayed authentication error..."
+          set +e
+          grep -Rni --include='*.swift' --include='*.plist' --include='*.json' \
+            -E 'authentication server is not configured yet|authentication.*not configured|server.*not configured' \
+            . > "$CM_BUILD_DIR/source-auth-scan.log"
+          SCAN_STATUS=$?
+          set -e
+          if [ "$SCAN_STATUS" -eq 0 ]; then
+            cat "$CM_BUILD_DIR/source-auth-scan.log"
+          else
+            echo "No matching message found in Swift, plist, or JSON source files." | tee "$CM_BUILD_DIR/source-auth-scan.log"
+          fi
+
           python3 "$CM_BUILD_DIR/apply_hx_firebase_patch.py"
 
           echo "Building iOS application..."
@@ -62,6 +76,7 @@ workflows:
     artifacts:
       - HX_CHEATS-unsigned.ipa
       - xcodebuild.log
+      - source-auth-scan.log
 
 
 
