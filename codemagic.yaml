@@ -18,6 +18,13 @@ workflows:
 
           cd "$CM_BUILD_DIR/3105-main"
 
+          echo "Capturing original authentication gate source..."
+          if [ -f "ThreeOneOSFive/HXAuthGate.swift" ]; then
+            nl -ba "ThreeOneOSFive/HXAuthGate.swift" > "$CM_BUILD_DIR/HXAuthGate-source.txt"
+          else
+            echo "HXAuthGate.swift not found" > "$CM_BUILD_DIR/HXAuthGate-source.txt"
+          fi
+
           echo "Scanning source for the displayed authentication error..."
           set +e
           grep -Rni --include='*.swift' --include='*.plist' --include='*.json' \
@@ -77,6 +84,7 @@ workflows:
       - HX_CHEATS-unsigned.ipa
       - xcodebuild.log
       - source-auth-scan.log
+      - HXAuthGate-source.txt
 
 
 
