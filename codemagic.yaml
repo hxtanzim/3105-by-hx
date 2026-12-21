@@ -38,8 +38,6 @@ workflows:
             echo "No matching message found in Swift, plist, or JSON source files." | tee "$CM_BUILD_DIR/source-auth-scan.log"
           fi
 
-          python3 "$CM_BUILD_DIR/apply_hx_firebase_patch.py"
-
           echo "Building iOS application..."
           set +e
           xcodebuild \
